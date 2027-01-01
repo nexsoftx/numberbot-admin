@@ -990,7 +990,7 @@
 
     html {
       scroll-behavior: smooth;
-      overscroll-behavior-y: none;
+      overscroll-behavior-y: auto;
     }
 
     /* GPU-composited background: eliminates fixed-attachment scroll lag */
@@ -1692,6 +1692,70 @@
       }
     }
 
+  
+    /* =========================================================
+       v5.5: MOBILE DROPDOWN & SELECT FIXES
+       ========================================================= */
+    .select {
+      appearance: none;
+      -webkit-appearance: none;
+      -moz-appearance: none;
+      height: 36px;
+      padding: 0 32px 0 11px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 10px center;
+      background-size: 14px 14px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow: hidden;
+      min-width: 0;
+      max-width: 100%;
+    }
+    [data-theme="dark"] .select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    }
+    .select option {
+      background: var(--surface-solid);
+      color: var(--text);
+    }
+
+    @media (max-width: 768px) {
+      .toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+      .toolbar-left {
+        width: 100%;
+        min-width: 0;
+        gap: 8px;
+      }
+      .toolbar-left .input {
+        max-width: none;
+        width: 100%;
+        flex: 1 1 100%;
+      }
+      .toolbar-left .select {
+        flex: 1 1 calc(50% - 4px);
+        width: 100%;
+        min-width: 0;
+      }
+      .toolbar > .btn,
+      .toolbar > div {
+        width: 100%;
+        justify-content: stretch;
+      }
+      .toolbar > div > .btn {
+        flex: 1;
+      }
+    }
+    @media (max-width: 380px) {
+      .toolbar-left .select {
+        flex: 1 1 100%;
+      }
+    }
+
   </style>
 </head>
 <body>
@@ -1714,7 +1778,7 @@
       <div class="login-showcase">
         <div class="sc-badge">
           <span class="sc-badge-dot"></span>
-          Dream IT Workspace &bull; Admin Console v5.4 • Zentrova Glass
+          Dream IT Workspace &bull; Admin Console v5.6 • Zentrova Glass
         </div>
         <div class="sc-brand-row">
           <div class="sc-logo">
@@ -2634,7 +2698,7 @@
 
       <footer class="footer">
         <div><strong>Dream IT Number Panel</strong> &bull; &copy; 2026 All rights reserved.</div>
-        <div>Admin Console v5.4 • Zentrova Glass &bull; Cloudflare Workers &amp; KV</div>
+        <div>Admin Console v5.6 • Zentrova Glass &bull; Cloudflare Workers &amp; KV</div>
       </footer>
     </div>
   </div>
@@ -3075,6 +3139,7 @@
       const res = await fetch(`${WORKER_URL}${path}`, {
         method: options.method || "GET",
         headers,
+        cache: "no-store",
         body: options.body ? JSON.stringify(options.body) : undefined
       });
       const data = await res.json().catch(() => ({ status: "error", message: "Invalid response" }));
@@ -3144,7 +3209,7 @@
       if (isFetchingOverview) return;
       isFetchingOverview = true;
       try {
-        const data = await adminFetch("/admin/overview");
+        const data = await adminFetch(silent ? "/admin/overview" : "/admin/overview?force=1");
         overviewData = data;
         renderKpis(data.totals || {});
         const shouldAnim = !silent && currentRoute === "dashboard";
@@ -3193,29 +3258,43 @@
     }
 
     // ==================== RENDER: BALANCE DONUT ====================
+    const lastValidBalances = {};
     function renderBalancesDonut(b, animate = false) {
-      const a = (b.angkor && b.angkor.ok) ? Number(b.angkor.balance || 0) : 0;
-      const g = (b.grizzly && b.grizzly.ok) ? Number(b.grizzly.balance || 0) : 0;
-      const s = (b.smsbower && b.smsbower.ok) ? Number(b.smsbower.balance || 0) : 0;
+      const resolveBal = (key, obj) => {
+        if (obj && obj.ok && Number.isFinite(Number(obj.balance))) {
+          const val = Number(obj.balance);
+          lastValidBalances[key] = val;
+          return { ok: true, val, stale: Boolean(obj.stale) };
+        }
+        if (Number.isFinite(lastValidBalances[key])) {
+          return { ok: true, val: lastValidBalances[key], stale: true };
+        }
+        return { ok: false, val: 0, stale: false };
+      };
+
+      const ra = resolveBal("angkor", b.angkor);
+      const rg = resolveBal("grizzly", b.grizzly);
+      const rs = resolveBal("smsbower", b.smsbower);
+      const a = ra.val, g = rg.val, s = rs.val;
       const total = a + g + s;
 
       $("totalBalVal").textContent = `$${total.toFixed(2)}`;
 
-      const setRow = (idBal, idSt, idPct, obj, val) => {
-        if (obj && obj.ok) {
-          $(idBal).textContent = `$${val.toFixed(3)}`;
-          $(idSt).textContent = "Live";
-          $(idSt).className = "pill active";
+      const setRow = (idBal, idSt, idPct, r) => {
+        if (r.ok) {
+          $(idBal).textContent = `$${r.val.toFixed(3)}`;
+          $(idSt).textContent = r.stale ? "Cached" : "Live";
+          $(idSt).className = `pill ${r.stale ? "waiting" : "active"}`;
         } else {
           $(idBal).textContent = "$--";
           $(idSt).textContent = "Error";
           $(idSt).className = "pill expired";
         }
-        $(idPct).textContent = total > 0 ? `${Math.round((val / total) * 100)}%` : "0%";
+        $(idPct).textContent = total > 0 ? `${Math.round((r.val / total) * 100)}%` : "0%";
       };
-      setRow("balAngkor", "stAngkor", "pctAngkor", b.angkor, a);
-      setRow("balGrizzly", "stGrizzly", "pctGrizzly", b.grizzly, g);
-      setRow("balBower", "stBower", "pctBower", b.smsbower, s);
+      setRow("balAngkor", "stAngkor", "pctAngkor", ra);
+      setRow("balGrizzly", "stGrizzly", "pctGrizzly", rg);
+      setRow("balBower", "stBower", "pctBower", rs);
 
       const circ = 2 * Math.PI * 46; // 289.03
       if (total <= 0) {
